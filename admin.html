@@ -1,0 +1,159 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <title>Panel de Control - Admin Prode</title>
+    <style>
+        body { font-family: 'Segoe UI', sans-serif; background-color: #0b0e14; color: white; margin: 0; padding: 20px; }
+        .container { max-width: 1000px; margin: auto; }
+        h1 { color: #00c3ff; border-bottom: 2px solid #333; padding-bottom: 10px; }
+        
+        .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
+        .card { background: #1a1f26; padding: 20px; border-radius: 12px; border: 1px solid #333; }
+        
+        label { display: block; margin-bottom: 8px; font-weight: bold; color: #bbb; }
+        select, input { width: 100%; padding: 10px; margin-bottom: 15px; background: #0b0e14; border: 1px solid #444; color: white; border-radius: 5px; box-sizing: border-box; }
+        
+        button { width: 100%; padding: 15px; border: none; border-radius: 8px; font-weight: bold; cursor: pointer; text-transform: uppercase; }
+        .btn-save { background: #28a745; color: white; margin-bottom: 10px; }
+        .btn-audit { background: #007bff; color: white; }
+
+        table { width: 100%; border-collapse: collapse; margin-top: 15px; font-size: 13px; }
+        th, td { padding: 10px; text-align: left; border-bottom: 1px solid #333; }
+        th { background: #2a2f3a; color: #00c3ff; }
+        .pred-val { font-weight: bold; color: #ffc107; text-align: center; }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <h1>⚙️ Panel de Administración</h1>
+
+    <div class="grid">
+        <div class="card">
+            <h2>🏆 Cargar Resultado Real</h2>
+            <label>Seleccionar Partido:</label>
+            <select id="select-partidos" onchange="actualizarAuditoria()">
+                <option value="">Cargando partidos...</option>
+            </select>
+
+            <div style="display: flex; gap: 10px;">
+                <div>
+                    <label id="label-equipo1">Goles Local</label>
+                    <input type="number" id="goles-real-t1" placeholder="0">
+                </div>
+                <div>
+                    <label id="label-equipo2">Goles Visitante</label>
+                    <input type="number" id="goles-real-t2" placeholder="0">
+                </div>
+            </div>
+
+            <button class="btn-save" onclick="guardarResultado()">Confirmar y Calcular Puntos</button>
+            <p id="msg-save" style="text-align: center; font-weight: bold;"></p>
+        </div>
+
+        <div class="card">
+            <h2>👁️ Auditoría de Apuestas</h2>
+            <p style="font-size: 12px; color: #888;">Aquí ves qué puso cada empleado antes de cargar el resultado.</p>
+            <div id="cont-auditoria">
+                <table>
+                    <thead>
+                        <tr>
+                            <th>Empleado</th>
+                            <th>Sector</th>
+                            <th>Apostó</th>
+                        </tr>
+                    </thead>
+                    <tbody id="tabla-auditoria">
+                        <tr><td colspan="3" style="text-align:center;">Seleccioná un partido para auditar</td></tr>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script>
+    document.addEventListener("DOMContentLoaded", cargarListaPartidos);
+
+    async function cargarListaPartidos() {
+        const res = await fetch('http://localhost:3000/api/matches');
+        const partidos = await res.json();
+        const select = document.getElementById('select-partidos');
+        select.innerHTML = '<option value="">-- Elegir Partido --</option>';
+        
+        partidos.forEach(p => {
+            const estado = p.is_finished ? "✅" : "⏳";
+            select.innerHTML += `<option value="${p.id}" data-t1="${p.team1}" data-t2="${p.team2}">${estado} ${p.team1} vs ${p.team2}</option>`;
+        });
+    }
+
+    async function actualizarAuditoria() {
+        const select = document.getElementById('select-partidos');
+        const matchId = select.value;
+        const option = select.options[select.selectedIndex];
+        
+        if (!matchId) return;
+
+        // Actualizar nombres en los labels de goles
+        document.getElementById('label-equipo1').innerText = "Goles " + option.getAttribute('data-t1');
+        document.getElementById('label-equipo2').innerText = "Goles " + option.getAttribute('data-t2');
+
+        // Pedir las apuestas de este partido
+        const res = await fetch(`http://localhost:3000/api/admin/auditoria/${matchId}`);
+        const apuestas = await res.json();
+        
+        const tbody = document.getElementById('tabla-auditoria');
+        tbody.innerHTML = "";
+        
+        if (apuestas.length === 0) {
+            tbody.innerHTML = '<tr><td colspan="3" style="text-align:center;">Nadie apostó en este partido aún.</td></tr>';
+            return;
+        }
+
+        apuestas.forEach(a => {
+            tbody.innerHTML += `
+                <tr>
+                    <td>${a.name}</td>
+                    <td>${a.department}</td>
+                    <td class="pred-val">${a.pred_score_t1} - ${a.pred_score_t2}</td>
+                </tr>`;
+        });
+    }
+
+    async function guardarResultado() {
+        const matchId = document.getElementById('select-partidos').value;
+        const g1 = document.getElementById('goles-real-t1').value;
+        const g2 = document.getElementById('goles-real-t2').value;
+        const msg = document.getElementById('msg-save');
+
+        if (!matchId || g1 === "" || g2 === "") {
+            alert("Completá todos los datos.");
+            return;
+        }
+
+        if (!confirm("¿Estás seguro? Esto calculará los puntos para todos los empleados y no se puede deshacer fácilmente.")) return;
+
+        try {
+            const res = await fetch('http://localhost:3000/api/admin/resultado', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    match_id: parseInt(matchId),
+                    real_score_t1: parseInt(g1),
+                    real_score_t2: parseInt(g2)
+                })
+            });
+            const data = await res.json();
+            msg.innerText = "✅ " + data.message;
+            msg.style.color = "#28a745";
+            cargarListaPartidos(); // Recargar lista para ver el check verde
+        } catch (e) {
+            msg.innerText = "❌ Error al guardar.";
+            msg.style.color = "red";
+        }
+    }
+</script>
+
+</body>
+</html>
